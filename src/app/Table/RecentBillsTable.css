@@ -1,0 +1,10 @@
+.table-header {
+    font-size: 15px;
+    color: #0D4C8B;
+    font-weight: 800;
+}
+
+.table-scroll {
+    scrollbar-width: none;
+    scroll-behavior: smooth;
+}
