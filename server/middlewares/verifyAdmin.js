@@ -4,20 +4,24 @@ import { handleError } from "../helpers/fileResponse.js";
 
 export const verifyAdmin = async (req, res, next) => {
   try {
-    // Extracting token from "Authorization: Bearer <token>"
-    const authHeader = req.headers.authorization;
-    if(!authHeader?.startsWith("Bearer ")){
+
+    //Getting jwt token from cookie
+    const token = req.cookies?.authToken;
+  
+    if(!token){
       return handleError(res, "No token provided", 401)
     }
-
-    const token = authHeader.split(" ")[1];
+    
+    //Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    //finding of user in db
     const user = await userModel.findById(decoded.id).select("-password");
     if (!user || user.role !== "admin") {
       return handleError(res, "Acess denied! Admins Only", 403)
     }
-    
+
+    //Attach user to request
     req.user = user; 
     next();
 

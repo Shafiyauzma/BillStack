@@ -1,5 +1,5 @@
 import expres from 'express';
-import { adminLogin, createUser, toggleUserPermission, getAllUsers, getBills, getAllBills, addBill, editBill, deleteBill, getCategories, superAdmin, deleteUser  } from '../controllers/adminController.js';
+import { adminLogin, createUser, toggleUserPermission, getAllUsers, getBills, getAllBills, addBill, editBill, deleteBill, admin, deleteUser  } from '../controllers/adminController.js';
 import multer from 'multer';
 
 import { verifyAdmin } from '../middlewares/verifyAdmin.js';
@@ -19,7 +19,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
-adminRouter.post('/create-super-admin',superAdmin)
+adminRouter.post('/create-admin',admin)
 adminRouter.post('/login', adminLogin);
 
 adminRouter.post('/create-user',verifyAdmin, createUser);
@@ -34,6 +34,5 @@ adminRouter.post('/add-bill', verifyAdmin, upload.single("image"), addBill);
 adminRouter.put("/edit-bill/:id", verifyAdmin, upload.single("image"), editBill);
 adminRouter.delete("/delete-bill/:id", verifyAdmin, deleteBill);
 
-adminRouter.get("/categories", verifyAdmin, getCategories);
 
 export default adminRouter;

@@ -30,10 +30,20 @@ const userSchema = new mongoose.Schema({
         enum: ['admin', 'user'], 
         default: 'user' 
     },
-    createdAt: {
-        type: Date,
-        default: Date.now
+    createdByAdmin: {
+       type: mongoose.Schema.Types.ObjectId,
+       ref: 'User',
+       default: null
     },
+    resetPasswordToken: { 
+        type: String, 
+        default: null 
+    },
+    resetPasswordExpires: { 
+        type: Date, 
+        default: null 
+    }
+
 }, { timestamps: true })
 
 const userModel = mongoose.model("User",userSchema)

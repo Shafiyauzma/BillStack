@@ -5,24 +5,25 @@ import bcrypt from "bcryptjs";
 import jwt from 'jsonwebtoken';
 import mongoose from "mongoose";
 import crypto from 'crypto';
+
 import { handleError, handleSuccess } from "../helpers/fileResponse.js";
 
 //Admin creation
-export const superAdmin = async (req, res) => {
+export const admin = async (req, res) => {
     try {
         const existingAdmin = await userModel.findOne({ role: "admin" });
         if(existingAdmin){
-            return handleError(res, "Super admin already exists",200, existingAdmin)
+            return handleError(res,"Super admin already exists", 200, existingAdmin)
         }
 
         //Password Encryption
         const salt = await bcrypt.genSalt(10)
-        const hashedPassword = await bcrypt.hash("SuperAdmin@123",salt);
+        const hashedPassword = await bcrypt.hash(process.env.ADMIN_PASSWORD,salt);
 
         //create new super admin
-        const superAdmin = await userModel.create({
+        const adminUser = await userModel.create({
             name: "Admin",
-            email: "admin@example.com",
+            email: process.env.ADMIN_EMAIL.toLowerCase(),
             password: hashedPassword,
             role:"admin",
             permissions:{
@@ -33,10 +34,10 @@ export const superAdmin = async (req, res) => {
             }
         })
 
-        return handleSuccess(res, "Super admin created Successfully", 201 , superAdmin)
+        return handleSuccess(res, "Admin created Successfully", 201 , adminUser)
 
     } catch (error) {
-        return handleError(res, "Error creating super admin", 500, error.message)
+        return handleError(res, "Error creating in admin", 500, error.message)
     }
 }
 
@@ -49,9 +50,14 @@ export const adminLogin = async (req,res) => {
             return handleError(res,"Email and password are required", 400)
         }
 
-        const admin = await userModel.findOne({ email, role: "admin" });
+        //Gets the first created admin
+        const admin = await userModel.findOne({ email, role: "admin" }).sort({ createdAt: 1 });
         if(!admin){
             return handleError(res, "Admin not Found",401)
+        }
+
+        if(admin.email !== email){
+            return handleError(res, "Only the primary admin can login", 403)
         }
 
         const isMatch = await bcrypt.compare(password, admin.password);
@@ -67,10 +73,18 @@ export const adminLogin = async (req,res) => {
                 permissions: admin.permissions || {}  
             },  
             process.env.JWT_SECRET, 
-            { expiresIn: "1d" }
+            { expiresIn: process.env.JWT_EXPIRES_IN || "1d" }
         );
 
-        return handleSuccess(res,"Admin login Successfully",200,{
+        //Storing the token in HTTP-only cookies
+        res.cookie("authToken", token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "strict",
+            maxAge: 24 * 60 * 60 * 1000 
+        })
+
+        return handleSuccess(res,"Admin login Successfully", 200,{
             token,
             admin: {
                 id: admin._id,
@@ -89,39 +103,49 @@ export const adminLogin = async (req,res) => {
 // Create User by Admin
 export const createUser = async (req, res) =>{
     try {
-        const body = req.body || {};
 
-        if (req.user.role !== "admin") {
-            return handleError(res, 'Access denied', 403)
+        if (!req.user || req.user.role !== "admin") {
+            return handleError(res, 'Access denied. Only admins can create users', 403)
         }
-        const { name, email, permissions = {} } = body;
 
-        if (!name || !email) {
+        const { name, email, permissions = {} } = req.body || {};
+
+        if (!name?.trim() || !email?.trim()) {
             return handleError(res,"Name and email are required",400)
         }
 
-        const existingUser = await userModel.findOne({ email })
+        //Double-Check if admin exists in DB
+        const existingAdmin = await userModel.findById(req.user.id);
+        if(!existingAdmin || existingAdmin.role !== "admin"){
+            return handleError(res, "Invaild admin credentials", 403)
+        }
+
+        const existingUser = await userModel.findOne({ email: email.toLowerCase() })
         if(existingUser){
             return handleError(res,'User already exists',400)
         }
 
+        //Generates a secure 12 chars password
         const systemGeneratedPassword = crypto.randomBytes(9).toString("base64"); 
         
         //Hashing password
-        const salt = await bcrypt.genSalt(10)
+        const salt = await bcrypt.genSalt(12)
         const hashedPassword = await bcrypt.hash(systemGeneratedPassword, salt);
 
+        //Validate Permissions
+        const validPermissions = {
+            canAddBills: permissions.canAddBills || false,
+            canUpdateBills: permissions.canUpdateBills || false,
+            canDeleteBills: permissions.canDeleteBills || false,
+            canViewBills: permissions.canViewBills || false
+        }
+
         const newUser = await userModel.create({
-            name,
-            email,
+            name: name.trim(),
+            email: email.toLowerCase(),
             password: hashedPassword,
             role: "user",
-            permissions: { 
-                canAddBills: permissions.canAddBills || false,
-                canUpdateBills: permissions.canUpdateBills || false,
-                canDeleteBills: permissions.canDeleteBills || false,
-                canViewBills: permissions.canViewBills || false
-            },
+            permissions: validPermissions,
             createdByAdmin: req.user.id
         });
 
@@ -130,7 +154,7 @@ export const createUser = async (req, res) =>{
             email: newUser.email,
             role: newUser.role,
             permissions: newUser.permissions,
-            generatedPassword: systemGeneratedPassword
+            generatedPassword: systemGeneratedPassword //shows only once
         })
 
     } catch (error) {
@@ -139,12 +163,15 @@ export const createUser = async (req, res) =>{
     }
 }
 
+
 // Toggle User Permission
 export const toggleUserPermission = async (req, res) => {
     try {
-        if (req.user.role !== 'admin') {
+
+        if (!req.user || req.user.role !== 'admin') {
             return handleError(res, 'Access denied. Admins only', 403);
         }
+
         const { userId } = req.params;
         const updatedPermissions = req.body.permissions; // an object, ex:{ canAddBills:true,canDeleteBills:false }
 
@@ -157,22 +184,34 @@ export const toggleUserPermission = async (req, res) => {
             return handleError(res, "User not found",404)
         }
 
-        // Validate permission keys and update only valid keys
+        if(user._id.toString() === req.user._id.toString()){
+            return handleError(res, "You cannot modify your own permissions",400)
+        }
+
+        //Update only valid keys
+        let isUpdated = false;
         for (const key of Object.keys(updatedPermissions)) {
-        if (Object.prototype.hasOwnProperty.call(user.permissions, key)) {
-            user.permissions[key] = Boolean(updatedPermissions[key]); 
-        } else {
-            return handleError(res, `Invalid permission key: ${key}`, 400);
+            if (Object.prototype.hasOwnProperty.call(user.permissions, key)) {
+                user.permissions[key] = Boolean(updatedPermissions[key]);
+                isUpdated = true;
+            } else {
+                return handleError(res, `Invalid permission key: ${key}`, 400);
+            }
         }
+
+        if(!isUpdated){
+            return handleError(res, "No valid permissions to update", 400)
         }
-        
+
+        //Save the updated permissions
         user.markModified('permissions'); //mongoose detects changes
         await user.save();
 
         return handleSuccess(res, "User permission updated", 200,{
             userId: user._id,
             permission: user.permissions,
-        })
+        });
+
     } catch (error) {
         return handleError(res, "Failed to update user permission", 500, error.message)
     }
@@ -371,16 +410,3 @@ export const deleteBill = async (req, res) => {
     }
 }
 
-// Get predefined categories
-export const getCategories = async (req, res) => {
-    try {
-        const categories = await categoryModel.find();
-        res.status(200).json(categories);
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message:"Server Error",
-            error:error.message
-        })
-    }
-}
