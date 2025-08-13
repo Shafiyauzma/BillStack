@@ -1,35 +1,27 @@
 import jwt from "jsonwebtoken";
 import userModel from "../models/userModel.js";
+import { handleError } from "../helpers/fileResponse.js";
 
 export const verifyAdmin = async (req, res, next) => {
   try {
-    const token = req.headers.authorization?.split(" ")[1];
-
-    if (!token) {
-      return res.status(401).json({ 
-        success: false,
-        message: "No token provided" 
-      });
+    // Extracting token from "Authorization: Bearer <token>"
+    const authHeader = req.headers.authorization;
+    if(!authHeader?.startsWith("Bearer ")){
+      return handleError(res, "No token provided", 401)
     }
 
+    const token = authHeader.split(" ")[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await userModel.findById(decoded.id);
 
+    const user = await userModel.findById(decoded.id).select("-password");
     if (!user || user.role !== "admin") {
-      return res.status(401).json({ 
-        success: false,
-        message: "Access denied! Admins Only" 
-      });
+      return handleError(res, "Acess denied! Admins Only", 403)
     }
     
     req.user = user; 
     next();
 
   } catch (error) {
-    res.status(401).json({ 
-        success: false,
-        message: "Invalid Token", 
-        error: error.message 
-    });
+     return handleError(res, "Invaild Token", 401, error.message)
   }
 };

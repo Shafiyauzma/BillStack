@@ -1,6 +1,5 @@
 import userModel from "../models/userModel.js";
 import billModel from "../models/billModel.js";
-import categoryModel from "../models/categoryModel.js";
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 

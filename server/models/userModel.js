@@ -17,9 +17,12 @@ const userSchema = new mongoose.Schema({
         required: true,
     },
     permissions: {
-        canAddBills: { 
-            type: Boolean, 
-            default: false 
+        type: Object,
+        default: {
+            canAddBills: true,
+            canUpdateBills: true,
+            canDeleteBills: true,
+            canViewBills: true
         }
     },
     role: { 

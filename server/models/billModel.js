@@ -10,27 +10,27 @@ const billSchema = new mongoose.Schema({
         type: String,
         required: true
     },
-    categoryId: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'Category',
-        required: true
-    },
-    reason: {
+    category:{
         type: String,
-        required: true
+        required: true,
+        enum: ['food','travel','house-keeping','event-management','medical','stationary','fuel','goodies','others']
     },
-    billType: {
-        type: String,
-        enum: ['full', 'partial'],
-        default: 'full'
+    amountPaid: {
+        type: Number,
+        required: true
     },
     modeOfTransaction: {
         type: String,
-        enum: ['cash', 'upi', 'bank transfer', 'card', 'other'],
+        enum: ['cash','bank transfer', 'card'],
         required: true
     },
+    purpose : { 
+        type: String, 
+        trim: true 
+    },
     billDate: {
-        type: Date
+        type: Date,
+        default: Date.now
     },
     createdBy: {
         type: mongoose.Schema.Types.ObjectId,
@@ -40,14 +40,23 @@ const billSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User'
     },
-    updatedAt: {
+    status: {
+        type: String,
+        enum: ['pending','approved','rejected'],
+        default:'pending'
+    },
+    approvedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref:'User'
+    },
+    approvedAt: {
         type: Date
     },
-    createdAt: { 
-        type: Date, 
-        default: Date.now 
-    }
-});
+    rejectionReason:{
+        type: String
+    },
+},{ timestamps: true});
 
-const billModel = mongoose.model("Bill", billSchema);
-export default billModel;
+const billModel = mongoose.model("bill", billSchema)
+
+export default billModel

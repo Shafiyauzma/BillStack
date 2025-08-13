@@ -3,164 +3,215 @@ import billModel from '../models/billModel.js';
 import categoryModel from '../models/categoryModel.js'
 import bcrypt from "bcryptjs";
 import jwt from 'jsonwebtoken';
+import mongoose from "mongoose";
+import crypto from 'crypto';
+import { handleError, handleSuccess } from "../helpers/fileResponse.js";
 
-//Admin Registration- only once allowed
-export const registerAdmin = async (req, res) => {
+//Admin creation
+export const superAdmin = async (req, res) => {
     try {
-        const existingAdmin = await userModel.find({ role: "admin" });
-        if(existingAdmin.length){
-            return res.status(403).json({
-                success:false,
-                message:"Admin already Exists.Cannot create more"
-            })
+        const existingAdmin = await userModel.findOne({ role: "admin" });
+        if(existingAdmin){
+            return handleError(res, "Super admin already exists",200, existingAdmin)
         }
 
-        const { name, email, password} = req.body;
-
+        //Password Encryption
         const salt = await bcrypt.genSalt(10)
-        const hashedPassword = await bcrypt.hash(password,salt)
+        const hashedPassword = await bcrypt.hash("SuperAdmin@123",salt);
 
-        const admin = await userModel.create({
-            name,
-            email,
+        //create new super admin
+        const superAdmin = await userModel.create({
+            name: "Admin",
+            email: "admin@example.com",
             password: hashedPassword,
-            role:"admin"
-        })
-        await admin.save();
-        res.status(201).json({
-            success: true,
-            message:"Admin created successfully",
-            admin:{
-                id:admin._id,
-                name: admin.name,
-                email: admin.email,
-                role: admin.role
+            role:"admin",
+            permissions:{
+                canAddBills: true,
+                canUpdateBills: true,
+                canDeleteBills: true,
+                canViewBills: true
             }
         })
+
+        return handleSuccess(res, "Super admin created Successfully", 201 , superAdmin)
+
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Server Error"
-        })
+        return handleError(res, "Error creating super admin", 500, error.message)
     }
 }
-
 
 //Admin Login
 export const adminLogin = async (req,res) => {
     try {
         const { email, password } = req.body;
+
+        if (!email || !password) {
+            return handleError(res,"Email and password are required", 400)
+        }
+
         const admin = await userModel.findOne({ email, role: "admin" });
         if(!admin){
-            return res.status(401).json({
-                success: false,
-                message: "Admin not Found"
-            })
+            return handleError(res, "Admin not Found",401)
         }
+
         const isMatch = await bcrypt.compare(password, admin.password);
         if(!isMatch){
-            return res.status(401).json({
-                success: false,
-                message: "Invaild credentials"
-            })
+            return handleError(res,"Invaild credentials",401)
         }
-        const token = jwt.sign({ id: admin._id, role: 'admin' },  process.env.JWT_SECRET, {
-            expiresIn: "1d"
-        })
-        res.status(200).json({
-            success: true,
-            message:"Login Successful",
+
+        //Generate jwt token
+        const token = jwt.sign(
+            { 
+                id: admin._id, 
+                role: admin.role, 
+                permissions: admin.permissions || {}  
+            },  
+            process.env.JWT_SECRET, 
+            { expiresIn: "1d" }
+        );
+
+        return handleSuccess(res,"Admin login Successfully",200,{
             token,
-            user:{
+            admin: {
                 id: admin._id,
                 name: admin.name,
-                role: admin.role
+                email: admin.email,
+                role: admin.role,
+                permissions: admin.permissions || {}
             }
-        })
+        });
 
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Server Error"
-        })
+        return handleError(res, "Server Error", 500 , error.message)
     }
 }
 
 // Create User by Admin
 export const createUser = async (req, res) =>{
     try {
-        if (req.user.role !== "admin") {
-            return res.status(403).json({ 
-                success: false, 
-                message: "Access denied" 
-            });
-        }
-        const { name, email, password, canAddBills = false } = req.body;
+        const body = req.body || {};
 
-        if (!name || !email || !password) {
-            return res.status(400).json({
-                success: false,
-                message: "Name, email, and password are required"
-            });
+        if (req.user.role !== "admin") {
+            return handleError(res, 'Access denied', 403)
+        }
+        const { name, email, permissions = {} } = body;
+
+        if (!name || !email) {
+            return handleError(res,"Name and email are required",400)
         }
 
         const existingUser = await userModel.findOne({ email })
         if(existingUser){
-            return res.status(409).json({
-                success: false,
-                message: "User already exists"
-            })
+            return handleError(res,'User already exists',400)
         }
-        const hashedPassword = await bcrypt.hash(password, 10);
+
+        const systemGeneratedPassword = crypto.randomBytes(9).toString("base64"); 
+        
+        //Hashing password
+        const salt = await bcrypt.genSalt(10)
+        const hashedPassword = await bcrypt.hash(systemGeneratedPassword, salt);
+
         const newUser = await userModel.create({
             name,
             email,
             password: hashedPassword,
             role: "user",
-            permissions: { canAddBills },
+            permissions: { 
+                canAddBills: permissions.canAddBills || false,
+                canUpdateBills: permissions.canUpdateBills || false,
+                canDeleteBills: permissions.canDeleteBills || false,
+                canViewBills: permissions.canViewBills || false
+            },
             createdByAdmin: req.user.id
+        });
+
+        return handleSuccess(res, "User created successfully",201,{
+            _id: newUser._id,
+            email: newUser.email,
+            role: newUser.role,
+            permissions: newUser.permissions,
+            generatedPassword: systemGeneratedPassword
         })
-        // await newUser.save();
-        res.status(201).json({
-            success: true,
-            message: "User created successfully",
-            user: { _id: newUser._id, email: newUser.email}
-        })
+
     } catch (error) {
         console.error(error.message);
-        res.status(500).json({
-            success: false,
-            message:"Server Error"
-        })
+        return handleError(res, "Server Error", 500, error.message);
     }
 }
 
 // Toggle User Permission
 export const toggleUserPermission = async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const user = await userModel.findById(userId);
-    if (!user){
-        return res.status(404).json({ 
-            success: false,
-            message: 'User not found' 
-        });
+    try {
+        if (req.user.role !== 'admin') {
+            return handleError(res, 'Access denied. Admins only', 403);
+        }
+        const { userId } = req.params;
+        const updatedPermissions = req.body.permissions; // an object, ex:{ canAddBills:true,canDeleteBills:false }
+
+        if(!updatedPermissions || typeof updatedPermissions !== 'object' || Array.isArray(updatedPermissions)){
+            return handleError(res, "Permission key is required", 400)
+        }
+
+        const user = await userModel.findById(userId);
+        if (!user){
+            return handleError(res, "User not found",404)
+        }
+
+        // Validate permission keys and update only valid keys
+        for (const key of Object.keys(updatedPermissions)) {
+        if (Object.prototype.hasOwnProperty.call(user.permissions, key)) {
+            user.permissions[key] = Boolean(updatedPermissions[key]); 
+        } else {
+            return handleError(res, `Invalid permission key: ${key}`, 400);
+        }
+        }
+        
+        user.markModified('permissions'); //mongoose detects changes
+        await user.save();
+
+        return handleSuccess(res, "User permission updated", 200,{
+            userId: user._id,
+            permission: user.permissions,
+        })
+    } catch (error) {
+        return handleError(res, "Failed to update user permission", 500, error.message)
     }
-    user.permissions.canAddBills = !user.permissions.canAddBills;
-    await user.save();
-    res.status(200).json({ 
-        success: true,
-        message: 'User permission updated', 
-        canAddBills: user.permissions.canAddBills 
-    });
-  } catch (error) {
-    res.status(500).json({ 
-        success: false,
-        message: 'Failed to update user permission', 
-        error 
-    });
-  }
 };
+
+//Remove users by Admin
+export const deleteUser = async (req, res) => {
+    try {
+        if(req.user.role !== "admin") {
+            return handleError(res, "Access denied. Admins only", 403)
+        }
+        const userId  = req.params.userId;
+        if(!userId){
+            return handleError(res,"User ID is required", 400)
+        }
+
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            return handleError(res, "Invalid user ID format", 400);
+        }
+
+        if (req.user._id.toString() === userId) {
+            return handleError(res, "Admins cannot delete themselves.", 400);
+        }
+
+        const user = await userModel.findById(userId);
+        if (!user) {
+            return handleError(res, "User not found", 404);
+        }
+
+        await userModel.findByIdAndDelete(userId);
+        return handleSuccess(res, "User deleted successfully", 200)
+
+    } catch (error) {
+        return handleError(res, "Failed to delete user", 500, error.message); 
+    }
+}
+
+
+
 
 //Admin can see all users
 export const getAllUsers = async (req, res) => {
