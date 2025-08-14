@@ -1,5 +1,5 @@
 import expres from 'express';
-import { adminLogin, createUser, toggleUserPermission, getAllUsers, getBills, getAllBills, addBill, editBill, deleteBill, admin, deleteUser  } from '../controllers/adminController.js';
+import { adminLogin, createUser, toggleUserPermission, getAllUsers, getBills, getAllBills, addBill, editBill, deleteBill, deleteUser, updateUserByAdmin, getUserByAdmin, adminCreation  } from '../controllers/adminController.js';
 import multer from 'multer';
 
 import { verifyAdmin } from '../middlewares/verifyAdmin.js';
@@ -19,17 +19,18 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
-adminRouter.post('/create-admin',admin)
+adminRouter.post('/create-admin', adminCreation)
 adminRouter.post('/login', adminLogin);
 
 adminRouter.post('/create-user',verifyAdmin, createUser);
-adminRouter.patch('/toogle-permission/:userId',verifyAdmin,toggleUserPermission);
-adminRouter.delete('/delete-user/:userId', verifyAdmin, deleteUser)
-adminRouter.get('/users',verifyAdmin,getAllUsers);
+adminRouter.delete('/delete-user/:userId', verifyAdmin, deleteUser);
+adminRouter.patch('/update-user/:userId', verifyAdmin, updateUserByAdmin);
+adminRouter.get('/get-users', verifyAdmin, getAllUsers);
+adminRouter.get('/get-user/:userId', verifyAdmin, getUserByAdmin);
+adminRouter.patch('/toogle-permission/:userId', verifyAdmin,toggleUserPermission);
 
 adminRouter.get('/user-bills/:userId',verifyAdmin, getBills);
 adminRouter.get('/bills',verifyAdmin, getAllBills);
-
 adminRouter.post('/add-bill', verifyAdmin, upload.single("image"), addBill);
 adminRouter.put("/edit-bill/:id", verifyAdmin, upload.single("image"), editBill);
 adminRouter.delete("/delete-bill/:id", verifyAdmin, deleteBill);

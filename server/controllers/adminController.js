@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { handleError, handleSuccess } from "../helpers/fileResponse.js";
 
 //Admin creation
-export const admin = async (req, res) => {
+export const adminCreation = async (req, res) => {
     try {
         const existingAdmin = await userModel.findOne({ role: "admin" });
         if(existingAdmin){
@@ -104,14 +104,22 @@ export const adminLogin = async (req,res) => {
 export const createUser = async (req, res) =>{
     try {
 
+        //Check for admin
         if (!req.user || req.user.role !== "admin") {
             return handleError(res, 'Access denied. Only admins can create users', 403)
         }
 
-        const { name, email, permissions = {} } = req.body || {};
+        const { name, email, phoneNumber, role = "user", permissions = {} } = req.body || {};
 
+        //Basic Validations
         if (!name?.trim() || !email?.trim()) {
             return handleError(res,"Name and email are required",400)
+        }
+        if(!phoneNumber?.trim()){
+            return handleError(res, "Phone number is required", 400)
+        }
+        if(!["user","admin"].includes(role)) {
+            return handleError(res, "Invalid role. Allowed: 'user' or 'admin'", 400);
         }
 
         //Double-Check if admin exists in DB
@@ -120,6 +128,7 @@ export const createUser = async (req, res) =>{
             return handleError(res, "Invaild admin credentials", 403)
         }
 
+        // Check if email already exists
         const existingUser = await userModel.findOne({ email: email.toLowerCase() })
         if(existingUser){
             return handleError(res,'User already exists',400)
@@ -139,11 +148,13 @@ export const createUser = async (req, res) =>{
             canDeleteBills: permissions.canDeleteBills || false,
             canViewBills: permissions.canViewBills || false
         }
-
+        
+        //create new user
         const newUser = await userModel.create({
             name: name.trim(),
             email: email.toLowerCase(),
             password: hashedPassword,
+            phoneNumber: phoneNumber,
             role: "user",
             permissions: validPermissions,
             createdByAdmin: req.user.id
@@ -151,7 +162,9 @@ export const createUser = async (req, res) =>{
 
         return handleSuccess(res, "User created successfully",201,{
             _id: newUser._id,
+            name: newUser.name,
             email: newUser.email,
+            phoneNumber: newUser.phoneNumber,
             role: newUser.role,
             permissions: newUser.permissions,
             generatedPassword: systemGeneratedPassword //shows only once
@@ -163,32 +176,33 @@ export const createUser = async (req, res) =>{
     }
 }
 
-
 // Toggle User Permission
 export const toggleUserPermission = async (req, res) => {
     try {
-
+        //Admin Check
         if (!req.user || req.user.role !== 'admin') {
             return handleError(res, 'Access denied. Admins only', 403);
         }
 
         const { userId } = req.params;
-        const updatedPermissions = req.body.permissions; // an object, ex:{ canAddBills:true,canDeleteBills:false }
+        const { updatedPermissions } = req.body; // an object, ex:{ canAddBills:true,canDeleteBills:false }
 
-        if(!updatedPermissions || typeof updatedPermissions !== 'object' || Array.isArray(updatedPermissions)){
-            return handleError(res, "Permission key is required", 400)
+        //Validate request body
+        if(!updatedPermissions || typeof updatedPermissions !== 'object' || Array.isArray(updatedPermissions) || Object.keys(updatedPermissions).length === 0){
+            return handleError(res, "Permissions keys are required", 400)
         }
 
+        //Finding target user
         const user = await userModel.findById(userId);
         if (!user){
             return handleError(res, "User not found",404)
         }
 
+        //Prevent modifying own permissions
         if(user._id.toString() === req.user._id.toString()){
             return handleError(res, "You cannot modify your own permissions",400)
         }
 
-        //Update only valid keys
         let isUpdated = false;
         for (const key of Object.keys(updatedPermissions)) {
             if (Object.prototype.hasOwnProperty.call(user.permissions, key)) {
@@ -199,15 +213,15 @@ export const toggleUserPermission = async (req, res) => {
             }
         }
 
-        if(!isUpdated){
-            return handleError(res, "No valid permissions to update", 400)
+        if (!isUpdated) {
+            return handleError(res, "No valid permissions to update", 400);
         }
 
         //Save the updated permissions
         user.markModified('permissions'); //mongoose detects changes
         await user.save();
 
-        return handleSuccess(res, "User permission updated", 200,{
+        return handleSuccess(res, "User permission updated successfully", 200,{
             userId: user._id,
             permission: user.permissions,
         });
@@ -220,18 +234,22 @@ export const toggleUserPermission = async (req, res) => {
 //Remove users by Admin
 export const deleteUser = async (req, res) => {
     try {
+        //Only admins can delete
         if(req.user.role !== "admin") {
             return handleError(res, "Access denied. Admins only", 403)
         }
+
         const userId  = req.params.userId;
         if(!userId){
             return handleError(res,"User ID is required", 400)
         }
 
+        //Validate objectId format
         if (!mongoose.Types.ObjectId.isValid(userId)) {
             return handleError(res, "Invalid user ID format", 400);
         }
 
+        //Prevent admin from deleting themselves
         if (req.user._id.toString() === userId) {
             return handleError(res, "Admins cannot delete themselves.", 400);
         }
@@ -241,7 +259,17 @@ export const deleteUser = async (req, res) => {
             return handleError(res, "User not found", 404);
         }
 
-        await userModel.findByIdAndDelete(userId);
+        //check for if already deleted
+        if(user.isDeleted){
+            return handleError(res, "User is already deleted", 400)
+        }
+
+        // Soft delete just mark as deleted
+        await userModel.findByIdAndUpdate(userId, { isDeleted: true });
+
+        // user.isDeleted = true;
+        // await user.save();
+        // await userModel.findByIdAndDelete(userId); -delets from db
         return handleSuccess(res, "User deleted successfully", 200)
 
     } catch (error) {
@@ -249,28 +277,81 @@ export const deleteUser = async (req, res) => {
     }
 }
 
+// Update User by Admin
+export const updateUserByAdmin = async (req,res) => {
+    try {
+        //Admin check
+        if(req.user.role !== 'admin'){
+            return handleError(res, "Access denied. Admins only.",403)
+        }
 
+        const { userId } = req.params;
+        const { name, email, phoneNumber, role } = req.body;
+
+        //Check if email already exists 
+        if(email){
+            const existingUser = await userModel.findOne({ email, _id: { $ne: userId } });
+            if (existingUser) {
+                return handleError(res, "Email already in use by another account", 400);
+            }
+        }
+        //Find and update user
+        const updatedUser = await userModel.findByIdAndUpdate(
+            userId,
+            { name, email, phoneNumber, role },
+            { new: true, runValidators: true}
+        );
+        if(!updatedUser){
+            return handleError(res, "User not found", 404)
+        }
+
+        return handleSuccess(res, "User updated Successfully", 200, updatedUser)
+
+    } catch (error) {
+        return handleError(res, "Internal server error", 404)
+    }
+}
 
 
 //Admin can see all users
 export const getAllUsers = async (req, res) => {
     try {
-        if(req.user.role !== 'admin'){
-            return res.status(403).json({
-                success: false,
-                message: "Access denied"
-            })
+        //Admin check
+        if(req.user?.role !== 'admin'){
+            return handleError(res, "Access denied. Admins only.",403)
         }
+        //Fetching all users otherthan password field
         const users = await userModel.find().select("-password");
-        res.status(200).json(users)
+
+        return handleSuccess(res, "Users fetched successfully", 200, users)
+
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message:"Server Error",
-            error:error.message
-        })
+        return handleError(res, "Internal server error", 500, error.message)
     }
 }
+
+//Admin can see specific user
+export const getUserByAdmin = async (req,res) => {
+    try {
+        if(req.user.role !== 'admin'){
+            return handleError(res, "Access denied. Admins only.",403)
+        }
+
+        const { userId } = req.params;
+        const user = await userModel.findById(userId).select("-password");
+
+        if(!user) {
+            return handleError(res, "User not found", 404)
+        }
+
+        return handleSuccess(res, "User fetched successfully", 200, user)
+        
+    } catch (error) {
+        return handleError(res, "Server Error",500)
+    }
+}
+
+
 
 // Admin can Track User Bills - specific user
 export const getBills = async (req,res) => {

@@ -12,6 +12,12 @@ const userSchema = new mongoose.Schema({
         unique: true,
         trim: true
     },
+    phoneNumber: {
+        type: String,
+        required:true,
+        unique:true,
+        trim: true
+    },
     password: {
         type: String,
         required: true,
@@ -42,9 +48,21 @@ const userSchema = new mongoose.Schema({
     resetPasswordExpires: { 
         type: Date, 
         default: null 
+    },
+    isDeleted: {
+        type: Boolean,
+        default: false
     }
-
 }, { timestamps: true })
+
+
+//Automatically filter out the deleted users in all find queries
+function excludeDeleted(next) {
+    this.where({ isDeleted: false });
+    next();
+}
+//Applying it to all find queries
+userSchema.pre(/^find/, excludeDeleted)
 
 const userModel = mongoose.model("User",userSchema)
 
